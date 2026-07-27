@@ -273,6 +273,30 @@ bool identify_tetra(const ObservedStar *observed_stars, uint8_t observed_star_co
         }
     }
 tetra_done:
+    /* The winning attitude came from TRIAD, which reads only the first two matches of
+       the tetrad, yet verification confirmed every inlier across the whole frame. Re-solve
+       over all of them by least squares and re-verify, so residuals and score describe the
+       refined attitude. Scored against the TRIAD result with the same comparison the search
+       uses, so a refinement that fails to verify or scores worse is simply discarded. */
+    if (result->success && result->count >= 3) {
+        Mat3f refined_rotation;
+        for (uint8_t row_index = 0; row_index < 3; ++row_index) {
+            for (uint8_t column_index = 0; column_index < 3; ++column_index) {
+                refined_rotation.m[row_index][column_index] = result->catalog_to_observed[row_index][column_index];
+            }
+        }
+        if (refine_attitude_wahba(result->hr_ids, result->obs_ids, result->count,
+                                  observed_stars, &refined_rotation)) {
+            clock_t refine_verify_start = clock();
+            MatchResult refined_result;
+            bool refined_ok = verify_attitude(&refined_rotation, observed_stars,
+                                              observed_star_count, &refined_result);
+            verify_us_accum += elapsed_us(refine_verify_start, clock());
+            if (refined_ok && refined_result.score >= result->score) {
+                *result = refined_result;
+            }
+        }
+    }
     {
         uint32_t total_us = elapsed_us(identify_start, clock());
         result->verify_us = verify_us_accum;
