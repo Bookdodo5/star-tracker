@@ -86,6 +86,12 @@ The pipeline lags a few hundred ms, so truth is timestamped and matched to when
 the photo was taken. The `/calibrate-delay` button measures it. Accuracy counts
 only static `hold` windows by default.
 
+## Running on an FPGA board
+
+[fpga/](fpga/README.md) has the same pipeline for a Zynq board (ALINX AX7010 with
+an MT9V034 camera): star detection and tetrad features in Verilog, identification
+in C++ on the ARM cores, with a simulation that runs both together.
+
 ## Checking accuracy
 
 ```powershell
