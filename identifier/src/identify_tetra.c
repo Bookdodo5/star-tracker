@@ -208,6 +208,95 @@ static bool pattern_residual_is_small(
 }
 
 /**
+ * Runs one observed tetrad through database lookup, permutation test and verification.
+ *
+ * Keeps the best verified match in *result and returns true once that match is good enough
+ * to stop searching. Shared by the exhaustive search and the FPGA-seeded search.
+ */
+static bool try_tetrad(
+    const uint16_t feature[5],
+    const uint8_t observed_ids[4],
+    const ObservedStar *observed_stars,
+    uint8_t observed_star_count,
+    MatchResult *result,
+    uint32_t *verify_us_accum
+) {
+    TetraCandidate candidates[TETRA_TOP_CANDIDATES];
+    uint8_t candidate_count = tetra_kd_search_topk(feature, candidates);
+    for (uint8_t candidate_index = 0; candidate_index < candidate_count; ++candidate_index) {
+        const TetraKdNode *node = &tetra_kd_nodes[candidates[candidate_index].node_id];
+        for (uint8_t permutation_index = 0; permutation_index < 24; ++permutation_index) {
+            uint16_t mapped_hr_ids[4] = {
+                node->hr[TETRA_PERMUTATIONS[permutation_index][0]],
+                node->hr[TETRA_PERMUTATIONS[permutation_index][1]],
+                node->hr[TETRA_PERMUTATIONS[permutation_index][2]],
+                node->hr[TETRA_PERMUTATIONS[permutation_index][3]],
+            };
+            Mat3f rotation;
+            MatchResult verified;
+            /* TETRA sorted-edge features do not preserve star order, so every HR permutation is tested. */
+            if (solve_attitude_triad(mapped_hr_ids, observed_ids, 4, observed_stars, &rotation) &&
+                pattern_residual_is_small(&rotation, mapped_hr_ids, observed_ids, observed_stars)) {
+                clock_t verify_start = clock();
+                /* Patterns are built from the brightest query stars, but verification
+                   counts inliers across ALL observed stars: real images carry more
+                   true catalog stars than fit in the matching pool, and a wider inlier
+                   count both rescues correct solves and outscores false positives. */
+                bool verified_ok = verify_attitude(&rotation, observed_stars, observed_star_count, &verified);
+                *verify_us_accum += elapsed_us(verify_start, clock());
+                if (verified_ok) {
+                    keep_better(result, &verified);
+                    /* High-confidence match: no need to search further. */
+                    if (result->score >= TETRA_EARLY_EXIT_SCORE) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    return false;
+}
+
+/**
+ * Refines the winning attitude over all its inliers and fills in the timing fields.
+ */
+static void finish_identification(
+    const ObservedStar *observed_stars,
+    uint8_t observed_star_count,
+    MatchResult *result,
+    clock_t identify_start,
+    uint32_t verify_us_accum
+) {
+    /* The winning attitude came from TRIAD, which reads only the first two matches of
+       the tetrad, yet verification confirmed every inlier across the whole frame. Re-solve
+       over all of them by least squares and re-verify, so residuals and score describe the
+       refined attitude. Scored against the TRIAD result with the same comparison the search
+       uses, so a refinement that fails to verify or scores worse is simply discarded. */
+    if (result->success && result->count >= 3) {
+        Mat3f refined_rotation;
+        for (uint8_t row_index = 0; row_index < 3; ++row_index) {
+            for (uint8_t column_index = 0; column_index < 3; ++column_index) {
+                refined_rotation.m[row_index][column_index] = result->catalog_to_observed[row_index][column_index];
+            }
+        }
+        if (refine_attitude_wahba(result->hr_ids, result->obs_ids, result->count,
+                                  observed_stars, &refined_rotation)) {
+            clock_t refine_verify_start = clock();
+            MatchResult refined_result;
+            bool refined_ok = verify_attitude(&refined_rotation, observed_stars,
+                                              observed_star_count, &refined_result);
+            verify_us_accum += elapsed_us(refine_verify_start, clock());
+            if (refined_ok && refined_result.score >= result->score) {
+                *result = refined_result;
+            }
+        }
+    }
+    uint32_t total_us = elapsed_us(identify_start, clock());
+    result->verify_us = verify_us_accum;
+    result->db_us = total_us > verify_us_accum ? total_us - verify_us_accum : 0;
+}
+
+/**
  * Identifies a field using TETRA feature lookup and catalog-only verification.
  */
 bool identify_tetra(const ObservedStar *observed_stars, uint8_t observed_star_count, MatchResult *result) {
@@ -234,74 +323,45 @@ bool identify_tetra(const ObservedStar *observed_stars, uint8_t observed_star_co
                     if (!make_tetra_feature(observed_stars, observed_ids, feature)) {
                         continue;
                     }
-
-                    TetraCandidate candidates[TETRA_TOP_CANDIDATES];
-                    uint8_t candidate_count = tetra_kd_search_topk(feature, candidates);
-                    for (uint8_t candidate_index = 0; candidate_index < candidate_count; ++candidate_index) {
-                        const TetraKdNode *node = &tetra_kd_nodes[candidates[candidate_index].node_id];
-                        for (uint8_t permutation_index = 0; permutation_index < 24; ++permutation_index) {
-                            uint16_t mapped_hr_ids[4] = {
-                                node->hr[TETRA_PERMUTATIONS[permutation_index][0]],
-                                node->hr[TETRA_PERMUTATIONS[permutation_index][1]],
-                                node->hr[TETRA_PERMUTATIONS[permutation_index][2]],
-                                node->hr[TETRA_PERMUTATIONS[permutation_index][3]],
-                            };
-                            Mat3f rotation;
-                            MatchResult verified;
-                            /* TETRA sorted-edge features do not preserve star order, so every HR permutation is tested. */
-                            if (solve_attitude_triad(mapped_hr_ids, observed_ids, 4, observed_stars, &rotation) &&
-                                pattern_residual_is_small(&rotation, mapped_hr_ids, observed_ids, observed_stars)) {
-                                clock_t verify_start = clock();
-                                /* Patterns are built from the brightest query stars, but verification
-                                   counts inliers across ALL observed stars: real images carry more
-                                   true catalog stars than fit in the matching pool, and a wider inlier
-                                   count both rescues correct solves and outscores false positives. */
-                                bool verified_ok = verify_attitude(&rotation, observed_stars, observed_star_count, &verified);
-                                verify_us_accum += elapsed_us(verify_start, clock());
-                                if (verified_ok) {
-                                    keep_better(result, &verified);
-                                    /* High-confidence match: no need to search further. */
-                                    if (result->score >= TETRA_EARLY_EXIT_SCORE) {
-                                        goto tetra_done;
-                                    }
-                                }
-                            }
-                        }
+                    if (try_tetrad(feature, observed_ids, observed_stars, observed_star_count,
+                                   result, &verify_us_accum)) {
+                        goto tetra_done;
                     }
                 }
             }
         }
     }
 tetra_done:
-    /* The winning attitude came from TRIAD, which reads only the first two matches of
-       the tetrad, yet verification confirmed every inlier across the whole frame. Re-solve
-       over all of them by least squares and re-verify, so residuals and score describe the
-       refined attitude. Scored against the TRIAD result with the same comparison the search
-       uses, so a refinement that fails to verify or scores worse is simply discarded. */
-    if (result->success && result->count >= 3) {
-        Mat3f refined_rotation;
-        for (uint8_t row_index = 0; row_index < 3; ++row_index) {
-            for (uint8_t column_index = 0; column_index < 3; ++column_index) {
-                refined_rotation.m[row_index][column_index] = result->catalog_to_observed[row_index][column_index];
-            }
+    finish_identification(observed_stars, observed_star_count, result, identify_start, verify_us_accum);
+    return result->success;
+}
+
+/**
+ * Identifies a field from tetrads whose features were computed elsewhere (see header).
+ */
+bool identify_tetra_seeded(
+    const ObservedStar *observed_stars,
+    uint8_t observed_star_count,
+    const TetraSeed *seeds,
+    uint8_t seed_count,
+    MatchResult *result
+) {
+    memset(result, 0, sizeof(*result));
+    result->focal_scale = 1.0f;
+    clock_t identify_start = clock();
+    uint32_t verify_us_accum = 0;
+    for (uint8_t seed_index = 0; seed_index < seed_count; ++seed_index) {
+        const TetraSeed *seed = &seeds[seed_index];
+        bool ids_valid = true;
+        for (uint8_t id_index = 0; id_index < 4; ++id_index) {
+            ids_valid = ids_valid && seed->obs_ids[id_index] < observed_star_count;
         }
-        if (refine_attitude_wahba(result->hr_ids, result->obs_ids, result->count,
-                                  observed_stars, &refined_rotation)) {
-            clock_t refine_verify_start = clock();
-            MatchResult refined_result;
-            bool refined_ok = verify_attitude(&refined_rotation, observed_stars,
-                                              observed_star_count, &refined_result);
-            verify_us_accum += elapsed_us(refine_verify_start, clock());
-            if (refined_ok && refined_result.score >= result->score) {
-                *result = refined_result;
-            }
+        if (ids_valid && try_tetrad(seed->feature, seed->obs_ids, observed_stars, observed_star_count,
+                                    result, &verify_us_accum)) {
+            break;
         }
     }
-    {
-        uint32_t total_us = elapsed_us(identify_start, clock());
-        result->verify_us = verify_us_accum;
-        result->db_us = total_us > verify_us_accum ? total_us - verify_us_accum : 0;
-    }
+    finish_identification(observed_stars, observed_star_count, result, identify_start, verify_us_accum);
     return result->success;
 }
 
