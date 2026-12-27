@@ -15,9 +15,9 @@ TETRA star identification. Design target: stars down to magnitude 6.5.
 |---|---|
 | RTL + PS code in simulation | all tests pass (Verilator 5.020, GCC 13, Ubuntu 24.04) |
 | ARM program | cross-compiles; started under qemu only |
-| Resources | Yosys estimate only: about 7,200 LUTs, 8 DSPs, 7.5 BRAM36; should fit |
-| Vivado build, 100 MHz timing | **never run** |
-| JTAG, FSBL and BOOT.BIN scripts | **only dry-run with stubs** |
+| Resources | 4,478 LUTs (25 %), 5 DSPs, 8.5 BRAM36 after routing |
+| Vivado build, 100 MHz timing | met, WNS +1.0 ns; see OPTIMISATION.md |
+| JTAG, FSBL and BOOT.BIN scripts | **not run on a board**; see sim_vivado/README.md |
 | Board, camera, real sky | **never tried** |
 
 ## Simulate first
@@ -64,14 +64,15 @@ Zynq block design, the pins and the timing constraints are not simulated; only V
 
 ## Measured in simulation
 
-One-off measurements; the scripts are not in the repository. Frame rates assume 100 MHz.
+One-off measurements; the scripts are not in the repository. Frame rates assume 100 MHz and were
+measured before the changes in OPTIMISATION.md.
 
 | Quantity | Result |
 |---|---|
 | PL speed on star fields | about 2 clocks per pixel, 134 frames/s |
 | PL speed, slowest picture tried | 119 frames/s (camera maximum: 60) |
 | Highest camera clock tried without overflow | 54 MHz on stars, 48 MHz on noise (camera: 26.67 MHz) |
-| Last pixel to finished packet | up to 0.41 ms on stars, 0.5 ms on noise |
+| Last pixel to finished packet | 0.50 ms on stars, 0.60 ms on noise |
 | Solve time on a PC | 0.07 to 1.1 ms for 29 solved fields, 1.7 ms for the one unsolved (7 stars) |
 | Solve time on the ARM | not measured; the program prints it for each frame |
 | Databases in memory | about 10 MB |

@@ -62,3 +62,5 @@ live/build/
 fpga/build/
 fpga/sim/build/
 fpga/ps/build/
+**/.Xil/
+__pycache__/

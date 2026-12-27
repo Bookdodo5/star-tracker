@@ -17,9 +17,9 @@ PS (Linux, C++):  read 64 words over AXI4-Lite ─► tetrad lookup ─► verif
 
 New here? Read [HANDOFF.md](HANDOFF.md) first.
 
-**Status:** simulated, not yet run on hardware. Vivado was not available where this was written, so the Vivado, xsct,
-xsdb and bootgen scripts were only dry-run with stubs. Yosys estimates about 7,200 LUTs, 600 LUTs of distributed RAM,
-4,900 flip-flops, 8 DSPs and 7.5 BRAM36, so it should fit. Timing at 100 MHz is unproven until `make bit` passes.
+**Status:** simulated, not yet run on hardware. The whole board design also passes in Vivado's
+simulator ([sim_vivado/](sim_vivado/README.md)). `make bit` meets 100 MHz with 1.0 ns to spare and uses 4,478 LUTs (25 %), 4,221 flip-flops, 5 DSPs and 8.5 BRAM36
+([OPTIMISATION.md](OPTIMISATION.md)).
 
 ## Before you start: lens and exposure
 

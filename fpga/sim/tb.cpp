@@ -167,6 +167,14 @@ static void test_camera() {
     s.dev = 0x33;
     try { t.start_camera(); CHECK(false, "missing camera was not reported"); } catch (const std::exception &) { ++checks; }
     s.dev = 0x5C;
+    // SCL shorted to ground: reported as not acknowledged, and the engine works again afterwards
+    s.scl_stuck = true;
+    try { t.start_camera(); CHECK(false, "dead I2C clock line was not reported"); } catch (const std::exception &) { ++checks; }
+    s.scl_stuck = false;
+    s.rise = 60;                                     // weak pull-ups: slower than half a bit of this bench's I2C clock
+    t.start_camera();
+    CHECK(s.regs[0x03] == H && s.regs[0x35] == 64, "sensor registers with slow I2C edges");
+    s.rise = 0;
     t.start_camera();
     CHECK(s.regs[0x04] == W && s.regs[0x03] == H && s.regs[0xAF] == 0 && s.regs[0x35] == 64 && s.regs[0x05] == 94, "sensor registers");
     CHECK(std::abs((int)s.regs[0x0B] - (int)std::lround(100 * 26667. / (W + 94))) <= 4, "exposure rows %d", s.regs[0x0B]);

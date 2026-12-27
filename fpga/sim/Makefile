@@ -41,3 +41,19 @@ run-full-stress-%:    ; @$(OUT)/tb_752x480 stress
 run-full-bringup-%:   ; @$(OUT)/tb_752x480 bringup
 run-full-sky-%:       ; @$(OUT)/tb_752x480 sky $* 40
 clean: ; rm -rf $(OUT)
+
+# FIFO fill and latency of the camera path; not part of `test`
+$(OUT)/perf: $(RTL) perf.cpp $(HDR) $(COBJ) ../ps/sky.cpp ../ps/star_tracker.cpp
+	@verilator --cc --exe --build -j $(JOBS) -O3 --public-flat-rw --top-module st_core -GI2C_QDIV=25 -Wno-fatal -Wno-WIDTHEXPAND \
+	  -Wno-BLKSEQ -Wno-SYNCASYNCNET --Mdir $(OUT)/obj_perf -CFLAGS "-O2 -std=c++17 -DSIM_W=752 -DSIM_H=480 -I$(ID)/include" -o ../perf \
+	  $(RTL) $(abspath perf.cpp ../ps/star_tracker.cpp ../ps/sky.cpp) $(abspath $(COBJ)) > $(OUT)/build_perf.log 2>&1 || (tail -30 $(OUT)/build_perf.log; exit 1)
+.PHONY: perf
+perf: $(OUT)/perf ; @$(OUT)/perf $(MHZ)
+
+# waveforms of the camera path, drawn by ../sim_vivado/waves.py
+$(OUT)/wave: $(RTL) wave.cpp $(HDR) $(COBJ) ../ps/sky.cpp ../ps/star_tracker.cpp
+	@verilator --cc --exe --build --trace --trace-max-array 0 -j $(JOBS) -O3 --public-flat-rw --top-module st_core -Wno-fatal -Wno-WIDTHEXPAND \
+	  -Wno-BLKSEQ -Wno-SYNCASYNCNET --Mdir $(OUT)/obj_wave -CFLAGS "-O2 -std=c++17 -DSIM_TRACE -DSIM_W=752 -DSIM_H=480 -I$(ID)/include" -o ../wave \
+	  $(RTL) $(abspath wave.cpp ../ps/star_tracker.cpp ../ps/sky.cpp) $(abspath $(COBJ)) > $(OUT)/build_wave.log 2>&1 || (tail -30 $(OUT)/build_wave.log; exit 1)
+.PHONY: wave
+wave: $(OUT)/wave ; @mkdir -p ../build/waves; $(OUT)/wave ../build/waves

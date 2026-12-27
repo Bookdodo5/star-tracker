@@ -31,8 +31,9 @@ module st_dog #(
     // ------------------------------------------------------------------ scanner
     reg [9:0] sx, sy;
     reg [4:0] flush;
-    wire in_img = (sx < WX) && (sy < HX);
-    wire first  = (sx == 0) && (sy == 0);
+    // decoded from the next position and registered: they start the longest path of the pipeline (FIFO read enable)
+    reg  in_col, in_row, first;       // sx < W, sy < H, position (0, 0)
+    wire in_img = in_col & in_row;
     wire sof    = in_data[8];
     wire run    = (flush == 0);
     wire abort  = run & in_img & ~first & in_valid & sof;
@@ -44,16 +45,17 @@ module st_dog #(
     assign frame_start = ce & take & first;
     always @(posedge clk or negedge rst_n)
         if (!rst_n) begin
-            sx <= 0; sy <= 0; flush <= 0; frame_abort <= 0;
+            sx <= 0; sy <= 0; flush <= 0; frame_abort <= 0; in_col <= 1; in_row <= 1; first <= 1;
         end else begin
             frame_abort <= abort & ~clear;
-            if (clear | abort) begin sx <= 0; sy <= 0; flush <= 0; end
+            if (clear | abort) begin sx <= 0; sy <= 0; flush <= 0; in_col <= 1; in_row <= 1; first <= 1; end
             else if (ce) begin
                 if (!run) flush <= flush - 5'd1;
                 else if (sx == SXL) begin
-                    sx <= 0;
-                    if (sy == SYL) begin sy <= 0; flush <= FLUSH; end else sy <= sy + 10'd1;
-                end else sx <= sx + 10'd1;
+                    sx <= 0; in_col <= 1;
+                    if (sy == SYL) begin sy <= 0; flush <= FLUSH; in_row <= 1; first <= 1; end
+                    else begin sy <= sy + 10'd1; if (sy == HX - 10'd1) in_row <= 0; end
+                end else begin sx <= sx + 10'd1; first <= 0; if (sx == WX - 10'd1) in_col <= 0; end
             end
         end
 

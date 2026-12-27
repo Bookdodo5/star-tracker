@@ -2,7 +2,7 @@
 module st_core #(
     parameter W = 752,
     parameter H = 480,
-    parameter I2C_QDIV = 250,
+    parameter I2C_QDIV = 65,
     parameter CLK_MHZ  = 100
 ) (
     input  wire        aclk,
@@ -32,6 +32,7 @@ module st_core #(
     output wire        cam_rst_n,
     output wire        scl_low,
     output wire        sda_low,
+    input  wire        scl_i,
     input  wire        sda_i,
     output wire [3:0]  led            // 1 = on: heartbeat of frames, packet had >= 8 stars, camera clock seen, error
 );
@@ -170,7 +171,7 @@ module st_core #(
     st_i2c #(.QDIV(I2C_QDIV)) u_i2c (
         .clk(aclk), .rst_n(aresetn), .start(i2c_start), .rd(i2c_cmd[31]), .dev(i2c_cmd[30:24]), .regad(i2c_cmd[23:16]),
         .wdata(i2c_cmd[15:0]), .busy(i2c_busy), .nack(i2c_nack), .rdata(i2c_rdata), .scl_low(scl_low), .sda_low(sda_low),
-        .sda_i(sda_i));
+        .scl_i(scl_i), .sda_i(sda_i));
 
     reg led_ok, led_err;
     always @(posedge aclk or negedge aresetn)

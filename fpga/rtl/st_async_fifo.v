@@ -17,8 +17,9 @@ module st_async_fifo #(
 );
     (* ram_style = "block" *) reg [DW-1:0] mem [0:(1<<AW)-1];
 
+    reg  [AW:0] wbin, wgray, rbin, rgray;
+
     // ---- write side
-    reg  [AW:0] wbin, wgray;
     (* ASYNC_REG = "TRUE" *) reg [AW:0] rgray_w1, rgray_w2;
     wire [AW:0] wbin_n  = wbin + {{AW{1'b0}}, (wr & ~full)};
     wire [AW:0] wgray_n = wbin_n ^ (wbin_n >> 1);
@@ -33,7 +34,6 @@ module st_async_fifo #(
         end
 
     // ---- read side: synchronous RAM read plus a two-word output buffer
-    reg  [AW:0] rbin, rgray;
     (* ASYNC_REG = "TRUE" *) reg [AW:0] wgray_r1, wgray_r2;
     reg  [DW-1:0] ram_q, b0, b1;
     reg           ram_v;              // ram_q holds a word fetched last cycle

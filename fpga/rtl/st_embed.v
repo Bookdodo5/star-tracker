@@ -44,7 +44,7 @@ module st_embed (
 );
     localparam [4:0] I_IDLE = 0, I_EN = 1, I_M0 = 2, I_M1 = 3, I_M2 = 4, I_M3 = 5, I_M4 = 6, I_CU = 7, I_C0 = 8,
                      I_C1 = 9, I_C2 = 10, I_EW = 11, I_TN = 12, I_TR = 13, I_TS = 14, I_TD = 15, I_TQ = 16, I_TW = 17,
-                     I_ST = 18, I_HD = 19, I_FIN = 20, I_DV = 21, I_LD = 22;
+                     I_ST = 18, I_HD = 19, I_FIN = 20, I_DV = 21, I_LD = 22, I_CS = 23;
     reg [4:0] st;
     assign idle = (st == I_IDLE);
 
@@ -62,9 +62,12 @@ module st_embed (
     reg  [7:0]  ea;   wire [26:0] eq = edges[ea];
     reg         ewe;  reg [7:0] ewa;  reg [26:0] ewd;
     always @(posedge clk) if (ewe) edges[ewa] <= ewd;
-    // neighbour lists: four 4-bit indices and a count per star
-    reg [15:0] nbr [0:15];
-    reg [2:0]  nbc [0:15];
+    // neighbour lists: a count and four 4-bit indices per star. The edges of star i come one after another, so its
+    // list is collected in one register and stored when the last edge is done.
+    (* ram_style = "distributed" *) reg [18:0] nbr [0:15];
+    reg [15:0] nl;  reg [2:0] nc;
+    reg        nwe; reg [3:0] nwa;  reg [18:0] nwd;
+    always @(posedge clk) if (nwe) nbr[nwa] <= nwd;
 
     // ---- shared multiplier: 44 x 21 signed, 4 register stages
     reg  signed [43:0] ma, ma1;  reg signed [20:0] mb, mb1;
@@ -79,10 +82,12 @@ module st_embed (
     reg [3:0] wt;
     reg signed [43:0] cr_x, cr_y, cr_z, dt;      // cross and dot product
 
-    // ---- CORDIC (vectoring). 26 iterations, two clocks each.
+    // ---- CORDIC (vectoring). 26 iterations, three clocks each.
     localparam signed [20:0] K1 = 21'sd107922;   // CORDIC gain     1.646760 * 2^16
     localparam signed [20:0] K2 = 21'sd177722;   // gain squared    2.711819 * 2^16
-    reg signed [47:0] cxr, cyr, sxr, syr;
+    reg signed [47:0] cxr, cyr, sxr, syr;        // the two shifted values share one barrel shifter
+    reg        shy;
+    wire signed [47:0] sh = (shy ? cyr : cxr) >>> it;
     reg signed [28:0] cz;
     reg [4:0]  it;
     reg [1:0]  pass;                             // 0: |cx,cy|  1: |.,cz|  2: angle
@@ -140,6 +145,7 @@ module st_embed (
     reg [1:0]  wk;
     reg [3:0]  grp;
     reg [16:0] b0;
+    wire near = !cz[28] && cz[26:0] <= radius && !nc[2];     // the edge just measured is a neighbour, list not full
     integer q;
 
     task put(input [5:0] a, input [31:0] d);
@@ -154,17 +160,17 @@ module st_embed (
             cr_x <= 0; cr_y <= 0; cr_z <= 0; dt <= 0; cxr <= 0; cyr <= 0; sxr <= 0; syr <= 0; cz <= 0; it <= 0; pass <= 0;
             rnd <= 0; ta <= 0; nt <= 0; nbs <= 0; nbn <= 0; k <= 0; sp <= 0; num <= 0; rem <= 0; bitn <= 0; quo <= 0;
             sum <= 0; wa <= 0; wk <= 0; grp <= 0; b0 <= 0; pk_we <= 0; pk_addr <= 0; pk_data <= 0; pk_done <= 0;
-            for (q = 0; q < 16; q = q + 1) begin nbr[q] <= 0; nbc[q] <= 0; end
+            nl <= 0; nc <= 0; nwe <= 0; nwa <= 0; nwd <= 0; shy <= 0;
             for (q = 0; q < 6; q = q + 1) e[q] <= 0;
             for (q = 0; q < 5; q = q + 1) feat[q] <= 0;
             for (q = 0; q < 4; q = q + 1) t[q] <= 0;
         end else begin
-            pk_we <= 0; pk_done <= 0; ewe <= 0;
+            pk_we <= 0; pk_done <= 0; ewe <= 0; nwe <= 0;
             case (st)
             I_IDLE: if (start) begin
                 n <= n_stars; ncomp <= n_comp; lov <= lab_ovf; fov <= fifo_ovf; fno <= frame_no; fus <= frame_us;
                 n16m1 <= (n_stars > 5'd16) ? 4'd15 : n_stars[3:0] - 4'd1;
-                for (q = 0; q < 16; q = q + 1) begin nbr[q] <= 0; nbc[q] <= 0; end
+                nl <= 0; nc <= 0;
                 sum <= 0; wa <= 6'd4; grp <= 0; wk <= 0; sa <= 0; nt <= 0; rnd <= 0; ta <= 0;
                 st <= I_ST;
             end
@@ -233,7 +239,8 @@ module st_embed (
                 endcase
                 st <= I_C0;
             end
-            I_C0: begin sxr <= cxr >>> it; syr <= cyr >>> it; st <= I_C1; end
+            I_C0: begin sxr <= sh; shy <= 1; st <= I_CS; end
+            I_CS: begin syr <= sh; shy <= 0; st <= I_C1; end
             I_C1: begin
                 if (cyr[47]) begin cxr <= cxr - syr; cyr <= cyr + sxr; cz <= cz - $signed({2'b00, atn(it)}); end
                 else         begin cxr <= cxr + syr; cyr <= cyr - sxr; cz <= cz + $signed({2'b00, atn(it)}); end
@@ -246,16 +253,19 @@ module st_embed (
             end
             I_EW: begin
                 ewe <= 1; ewa <= {i, j}; ewd <= cz[28] ? 27'd0 : cz[26:0];
-                if (!cz[28] && cz[26:0] <= radius && nbc[i] < 3'd4) begin
-                    nbr[i][4*nbc[i][1:0] +: 4] <= j; nbc[i] <= nbc[i] + 3'd1;
-                end
-                if (j == n16m1) begin i <= i + 4'd1; j <= i + 4'd2; sa <= {1'b0, i} + 5'd1; end
+                if (near) begin nl[4*nc[1:0] +: 4] <= j; nc <= nc + 3'd1; end
+                if (j == n16m1) begin
+                    nwe <= 1; nwa <= i; nwd <= {nc + {2'd0, near}, nl};
+                    if (near) nwd[4*nc[1:0] +: 4] <= j;
+                    nl <= 0; nc <= 0;
+                    i <= i + 4'd1; j <= i + 4'd2; sa <= {1'b0, i} + 5'd1; end
                 else begin j <= j + 4'd1; sa <= {1'b0, i}; end
                 st <= (j == n16m1 && i + 4'd1 == n16m1) ? I_TN : I_LD;
             end
             // ------------------------------------------------ choose the next tetrad
             I_TN: begin
-                nbs <= nbr[ta]; nbn <= nbc[ta]; t[0] <= ta;
+                // stars without fainter ones have no list (the memory holds an old frame's there)
+                nbs <= nbr[ta][15:0]; nbn <= (n >= 5'd4 && ta < n16m1) ? nbr[ta][18:16] : 3'd0; t[0] <= ta;
                 st <= (nt == 4'd10) ? I_HD : I_TR;
             end
             I_TR: begin
@@ -281,22 +291,22 @@ module st_embed (
                 3'd4: ea <= {t[1], t[3]};
                 default: ea <= {t[2], t[3]};
                 endcase
-                if (k != 0) e[k - 3'd1] <= eq;
+                for (q = 0; q < 5; q = q + 1) e[q] <= e[q+1];
+                e[5] <= eq;                                    // the first of seven falls out again
                 k <= k + 3'd1; sp <= 0;
-                if (k == 3'd6) st <= I_TD;
+                if (k == 3'd6) begin k <= 0; st <= I_TD; end
             end
-            // odd-even transposition sort, six passes, ascending
+            // bubble sort, ascending, with one comparator: e[] is a ring, each step sends the smaller of e[0], e[1] to
+            // the tail and keeps the larger; the sixth step of a pass sends the largest after them
             I_TD: begin
-                if (!sp[0]) begin
-                    if (e[0] > e[1]) begin e[0] <= e[1]; e[1] <= e[0]; end
-                    if (e[2] > e[3]) begin e[2] <= e[3]; e[3] <= e[2]; end
-                    if (e[4] > e[5]) begin e[4] <= e[5]; e[5] <= e[4]; end
-                end else begin
-                    if (e[1] > e[2]) begin e[1] <= e[2]; e[2] <= e[1]; end
-                    if (e[3] > e[4]) begin e[3] <= e[4]; e[4] <= e[3]; end
+                for (q = 1; q < 5; q = q + 1) e[q] <= e[q+1];
+                if (k == 3'd5 || e[0] <= e[1]) begin e[5] <= e[0]; e[0] <= e[1]; end
+                else e[5] <= e[1];
+                k <= k + 3'd1;
+                if (k == 3'd5) begin
+                    k <= 0; sp <= sp + 3'd1;
+                    if (sp == 3'd4) st <= I_TQ;
                 end
-                sp <= sp + 3'd1; k <= 0;
-                if (sp == 3'd5) st <= I_TQ;
             end
             I_TQ: begin
                 num <= {1'b0, e2x} + {18'd0, e[5]}; rem <= 0; quo <= 0; bitn <= 6'd45;

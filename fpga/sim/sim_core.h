@@ -22,6 +22,8 @@ public:
     std::mt19937 rng{1};
     bool random_axi = true;
     uint64_t cycles = 0;
+    uint64_t pclk_half_ps = 18750;                   // 26.67 MHz camera clock
+    std::function<void()> on_tick;                   // measurement hook, once per aclk cycle
 
     // ---- camera
     bool cam_on = false;
@@ -33,9 +35,16 @@ public:
     uint8_t dev = 0x58;
     std::map<uint8_t, uint16_t> regs{{0x00, 0x1324}};
     int i2c_writes = 0;
+    int rise = 0;                                    // aclk cycles a released I2C line needs to read as high
+
+    std::function<void(uint64_t)> on_eval;           // after every evaluation, with the time in ps (wave dumps)
+    bool scl_stuck = false;                          // the clock line is shorted to ground
 
     Sim() {
-        d->aresetn = 0; d->s_axi_wstrb = 15; d->sda_i = 1;
+#ifdef SIM_TRACE
+        ctx->traceEverOn(true);
+#endif
+        d->aresetn = 0; d->s_axi_wstrb = 15; d->sda_i = 1; d->scl_i = 1;
         run(20);
         d->aresetn = 1;
         run(20);
@@ -99,13 +108,15 @@ private:
                 d->aclk = a_;
                 ++e;
             } else {
-                t_ = t_p_; t_p_ += 18750; p_ = !p_;
+                t_ = t_p_; t_p_ += pclk_half_ps; p_ = !p_;
                 if (!p_) camera();                   // the sensor changes its outputs on the falling edge
                 d->cam_pclk = p_;
             }
             d->eval();
+            if (on_eval) on_eval(t_);
         }
         ++cycles;
+        if (on_tick) on_tick();
     }
 
     // ---- MT9V034 parallel output
@@ -134,10 +145,12 @@ private:
 
     // ---- I2C slave, sampled every aclk
     bool scl_ = true, sda_ = true, low_ = false;
+    int c_up_ = 1 << 20, d_up_ = 1 << 20;            // cycles since the line was released
     int bit_ = -1, byte_ = 0; uint8_t sh_ = 0, ra_ = 0, hi_ = 0; bool sel_ = false, rd_ = false, mack_ = false; uint16_t out_ = 0;
     void i2c() {
-        bool scl = !d->scl_low, sda = !d->sda_low && !low_;
-        d->sda_i = sda;
+        c_up_ = d->scl_low ? 0 : c_up_ + 1; d_up_ = d->sda_low || low_ ? 0 : d_up_ + 1;
+        bool scl = c_up_ > rise && !scl_stuck, sda = d_up_ > rise;
+        d->scl_i = scl; d->sda_i = sda;
         if (scl && scl_ && sda_ && !sda) { bit_ = 0; byte_ = 0; sel_ = true; rd_ = false; sh_ = 0; low_ = false; }   // start
         else if (scl && scl_ && !sda_ && sda) { bit_ = -1; low_ = false; }                                       // stop
         else if (bit_ >= 0 && scl && !scl_) {                                                                    // SCL rises

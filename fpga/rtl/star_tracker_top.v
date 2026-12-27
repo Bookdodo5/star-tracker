@@ -42,8 +42,8 @@ module star_tracker_top (
     wire pclk_ibuf, pclk;
     IBUF u_pclk_ibuf (.I(cam_pclk), .O(pclk_ibuf));
     BUFG u_pclk_bufg (.I(pclk_ibuf), .O(pclk));
-    wire scl_low, sda_low, sda_i;
-    IOBUF u_scl (.IO(cam_scl), .I(1'b0), .O(), .T(~scl_low));
+    wire scl_low, sda_low, scl_i, sda_i;
+    IOBUF u_scl (.IO(cam_scl), .I(1'b0), .O(scl_i), .T(~scl_low));
     IOBUF u_sda (.IO(cam_sda), .I(1'b0), .O(sda_i), .T(~sda_low));
     assign cam_exp = 1'b0;
     assign cam_stb = 1'b0;
@@ -57,5 +57,5 @@ module star_tracker_top (
         .s_axi_bready(bready), .s_axi_araddr(araddr[11:0]), .s_axi_arvalid(arvalid), .s_axi_arready(arready),
         .s_axi_rdata(rdata), .s_axi_rresp(rresp), .s_axi_rvalid(rvalid), .s_axi_rready(rready), .irq(irq),
         .cam_pclk(pclk), .cam_d(cam_d), .cam_vsync(cam_vsync), .cam_href(cam_href), .cam_rst_n(cam_rst_n),
-        .scl_low(scl_low), .sda_low(sda_low), .sda_i(sda_i), .led(led_on));
+        .scl_low(scl_low), .sda_low(sda_low), .scl_i(scl_i), .sda_i(sda_i), .led(led_on));
 endmodule
