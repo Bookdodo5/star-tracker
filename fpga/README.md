@@ -15,6 +15,8 @@ PS (Linux, C++):  read 64 words over AXI4-Lite ─► tetrad lookup ─► verif
 | `sim/` | Verilator test bench: the real PS code drives the RTL, a sensor model and an AXI master |
 | `constraints/`, `vivado/`, `boot/` | pins, timing, project and JTAG scripts, BOOT.BIN |
 
+New here? Read [HANDOFF.md](HANDOFF.md) first.
+
 **Status:** simulated, not yet run on hardware. Vivado was not available where this was written, so the Vivado, xsct,
 xsdb and bootgen scripts were only dry-run with stubs. Yosys estimates about 7,200 LUTs, 600 LUTs of distributed RAM,
 4,900 flip-flops, 8 DSPs and 7.5 BRAM36, so it should fit. Timing at 100 MHz is unproven until `make bit` passes.
